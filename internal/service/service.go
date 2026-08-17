@@ -291,12 +291,15 @@ func (s *Service) GetSectionRiskSummary(sectionID string) (*RiskSummary, error) 
 		return nil, err
 	}
 
-	// 最近测量时间
+	// 最近测量时间：取所有已提交任务中最晚的真实提交时间，
+	// 仅与提交时间比较，与任务创建先后顺序无关
 	var latestTime *time.Time
 	tasks, _ := s.store.ListTasksBySection(sectionID)
 	for _, t := range tasks {
 		if t.SubmittedAt != nil {
-			latestTime = t.SubmittedAt
+			if latestTime == nil || t.SubmittedAt.After(*latestTime) {
+				latestTime = t.SubmittedAt
+			}
 		}
 	}
 

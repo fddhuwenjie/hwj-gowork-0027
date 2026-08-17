@@ -197,20 +197,20 @@ func TestRiskSummaryCalculation(t *testing.T) {
 	// 任务1 提交，无超限
 	_, _ = svc.CreateTask("T1", "S1")
 	_ = svc.AddReading("T1", 101.0, 1.0, 1.0)
-	t1, _ := svc.SubmitTask("T1")
+	_, _ = svc.SubmitTask("T1")
 	time.Sleep(1 * time.Millisecond)
 
 	// 任务2 提交，产生 warning 处置并保持 open
 	_, _ = svc.CreateTask("T2", "S1")
 	_ = svc.AddReading("T2", 110.0, 4.5, 2.0)
-	t2, _ := svc.SubmitTask("T2")
+	_, _ = svc.SubmitTask("T2")
 	_, _ = svc.CreateReview("T2", "R2")
 	_, _ = svc.CompleteReview("R2", "over_limit")
 
 	// 任务3 提交，产生 major 处置但关闭
 	_, _ = svc.CreateTask("T3", "S1")
 	_ = svc.AddReading("T3", 115.0, 9.0, 1.0)
-	_, _ = svc.SubmitTask("T3")
+	t3, _ := svc.SubmitTask("T3")
 	_, _ = svc.CreateReview("T3", "R3")
 	_, _ = svc.CompleteReview("R3", "over_limit")
 	disposals, _ := svc.store.ListDisposalsBySection("S1", true)
@@ -231,9 +231,55 @@ func TestRiskSummaryCalculation(t *testing.T) {
 	if summary.OpenDisposalCount != 1 {
 		t.Fatalf("未关闭处置单数量应为 1，实际 %d", summary.OpenDisposalCount)
 	}
-	// 最近测量时间应为任务3的提交时间（即使其处置已关闭）
-	if summary.LatestMeasurementTime == nil || !summary.LatestMeasurementTime.After(*t1.SubmittedAt) || !summary.LatestMeasurementTime.After(*t2.SubmittedAt) {
-		t.Fatal("最近测量时间计算错误")
+	// 最近测量时间应为最晚提交的任务3的提交时间（即使其处置已关闭），
+	// 正常顺序提交时也应等于真实的最近提交时间
+	if summary.LatestMeasurementTime == nil {
+		t.Fatal("最近测量时间不应为空")
+	}
+	if !summary.LatestMeasurementTime.Equal(*t3.SubmittedAt) {
+		t.Fatalf("最近测量时间应为任务3的提交时间 %v，实际 %v", *t3.SubmittedAt, *summary.LatestMeasurementTime)
+	}
+}
+
+// TestRiskSummaryLatestMeasurementTimeOutOfOrderSubmission 复现“先创建 T1、
+// 创建并提交 T2、最后补录提交 T1”的场景：最近测量时间必须取最晚的真实提交时间，
+// 不应受任务创建先后顺序影响而退化为较早提交的 T2 的提交时间。
+func TestRiskSummaryLatestMeasurementTimeOutOfOrderSubmission(t *testing.T) {
+	svc, _ := setupService()
+
+	_, _ = svc.CreateSection("S1", "测试区段", 100.0, 120.0)
+
+	// 1. 先创建 T1（暂不提交）
+	_, _ = svc.CreateTask("T1", "S1")
+	_ = svc.AddReading("T1", 101.0, 1.0, 1.0)
+
+	// 2. 创建并提交 T2（提交时间较早）
+	_, _ = svc.CreateTask("T2", "S1")
+	_ = svc.AddReading("T2", 110.0, 1.0, 1.0)
+	t2, _ := svc.SubmitTask("T2")
+	time.Sleep(1 * time.Millisecond)
+
+	// 3. 最后补录提交 T1（提交时间最晚，但创建顺序最早）
+	t1, _ := svc.SubmitTask("T1")
+
+	// 测试前置条件：T1 提交时间晚于 T2
+	if !t1.SubmittedAt.After(*t2.SubmittedAt) {
+		t.Fatalf("测试前置条件不满足：T1 提交时间应晚于 T2")
+	}
+
+	summary, err := svc.GetSectionRiskSummary("S1")
+	if err != nil {
+		t.Fatalf("获取摘要失败: %v", err)
+	}
+	if summary.LatestMeasurementTime == nil {
+		t.Fatal("最近测量时间不应为空")
+	}
+	// 最近测量时间应等于最晚提交的 T1，而非较早提交的 T2
+	if !summary.LatestMeasurementTime.Equal(*t1.SubmittedAt) {
+		t.Fatalf("最近测量时间应为 T1 的提交时间 %v，实际 %v", *t1.SubmittedAt, *summary.LatestMeasurementTime)
+	}
+	if summary.LatestMeasurementTime.Equal(*t2.SubmittedAt) {
+		t.Fatal("最近测量时间错误地使用了创建较晚但提交较早的 T2 的提交时间")
 	}
 }
 
