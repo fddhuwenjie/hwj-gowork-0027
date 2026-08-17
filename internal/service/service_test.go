@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"track-geometry-service/internal/model"
 	"track-geometry-service/internal/store"
 )
 
@@ -234,6 +235,72 @@ func TestRiskSummaryCalculation(t *testing.T) {
 	// 最近测量时间应为任务3的提交时间（即使其处置已关闭）
 	if summary.LatestMeasurementTime == nil || !summary.LatestMeasurementTime.After(*t1.SubmittedAt) || !summary.LatestMeasurementTime.After(*t2.SubmittedAt) {
 		t.Fatal("最近测量时间计算错误")
+	}
+}
+
+func TestCloseDisposalOnlyAffectsSpecified(t *testing.T) {
+	svc, _ := setupService()
+
+	_, _ = svc.CreateSection("S1", "测试区段", 100.0, 120.0)
+
+	// 任务1 产生 critical 处置并保持 open
+	_, _ = svc.CreateTask("T1", "S1")
+	_ = svc.AddReading("T1", 101.0, 10.0, 2.0)
+	_, _ = svc.SubmitTask("T1")
+	_, _ = svc.CreateReview("T1", "R1")
+	_, _ = svc.CompleteReview("R1", "over_limit")
+
+	// 任务2 产生 warning 处置并保持 open（与 critical 处置同处一个区段）
+	_, _ = svc.CreateTask("T2", "S1")
+	_ = svc.AddReading("T2", 110.0, 4.5, 2.0)
+	_, _ = svc.SubmitTask("T2")
+	_, _ = svc.CreateReview("T2", "R2")
+	_, _ = svc.CompleteReview("R2", "over_limit")
+
+	disposals, _ := svc.store.ListDisposalsBySection("S1", true)
+	if len(disposals) != 2 {
+		t.Fatalf("期望 2 个未关闭处置单，实际 %d", len(disposals))
+	}
+	var criticalID, warningID string
+	for _, d := range disposals {
+		if d.Level == "critical" {
+			criticalID = d.ID
+		}
+		if d.Level == "warning" {
+			warningID = d.ID
+		}
+	}
+	if criticalID == "" || warningID == "" {
+		t.Fatalf("缺少 critical 或 warning 处置单: critical=%q warning=%q", criticalID, warningID)
+	}
+
+	// 仅关闭 critical 处置单
+	if err := svc.CloseDisposal(criticalID); err != nil {
+		t.Fatalf("关闭 critical 处置单失败: %v", err)
+	}
+
+	// warning 处置单仍应为 open
+	warning, _ := svc.store.GetDisposal(warningID)
+	if warning.Status != model.DisposalStatusOpen {
+		t.Fatalf("warning 处置单不应被连带关闭，实际状态: %s", warning.Status)
+	}
+
+	// 风险摘要应保留 warning，而非清空
+	summary, err := svc.GetSectionRiskSummary("S1")
+	if err != nil {
+		t.Fatalf("获取风险摘要失败: %v", err)
+	}
+	if summary.HighestOpenLevel != "warning" {
+		t.Fatalf("最高未关闭等级应为 warning，实际 %s", summary.HighestOpenLevel)
+	}
+	if summary.OpenDisposalCount != 1 {
+		t.Fatalf("未关闭处置单数量应为 1，实际 %d", summary.OpenDisposalCount)
+	}
+
+	// critical 处置单应已关闭
+	critical, _ := svc.store.GetDisposal(criticalID)
+	if critical.Status != model.DisposalStatusClosed {
+		t.Fatalf("critical 处置单应为 closed，实际 %s", critical.Status)
 	}
 }
 
