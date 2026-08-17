@@ -212,17 +212,7 @@ func (s *Service) CompleteReview(reviewID, conclusion string) (*model.ReviewBatc
 		return nil, err
 	}
 	// 版本隔离：必须基于同一版本数据
-	tasks, err := s.store.ListTasksBySection(task.SectionID)
-	if err != nil {
-		return nil, err
-	}
-	latestVersion := task.Version
-	for _, candidate := range tasks {
-		if candidate.Version > latestVersion {
-			latestVersion = candidate.Version
-		}
-	}
-	if latestVersion != review.TaskVersion {
+	if task.Version != review.TaskVersion {
 		return nil, ErrVersionMismatch
 	}
 	readings, err := s.store.ListReadings(review.TaskID)
