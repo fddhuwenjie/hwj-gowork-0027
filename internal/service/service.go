@@ -277,19 +277,10 @@ func (s *Service) CloseDisposal(disposalID string) error {
 	if disposal.Status != model.DisposalStatusOpen {
 		return fmt.Errorf("处置单状态必须为 open 才能关闭")
 	}
-	openDisposals, err := s.store.ListDisposalsBySection(disposal.SectionID, true)
-	if err != nil {
-		return err
-	}
 	now := time.Now()
-	for i := range openDisposals {
-		openDisposals[i].Status = model.DisposalStatusClosed
-		openDisposals[i].ClosedAt = &now
-		if err := s.store.UpdateDisposal(&openDisposals[i]); err != nil {
-			return err
-		}
-	}
-	return nil
+	disposal.Status = model.DisposalStatusClosed
+	disposal.ClosedAt = &now
+	return s.store.UpdateDisposal(disposal)
 }
 
 // GetSectionRiskSummary 获取区段风险摘要
