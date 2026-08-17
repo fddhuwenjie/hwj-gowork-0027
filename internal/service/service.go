@@ -306,7 +306,9 @@ func (s *Service) GetSectionRiskSummary(sectionID string) (*RiskSummary, error) 
 	openDisposals, _ := s.store.ListDisposalsBySection(sectionID, true)
 	highest := model.DisposalLevelNone
 	for _, d := range openDisposals {
-		highest = d.Level
+		if levelRank(d.Level) > levelRank(highest) {
+			highest = d.Level
+		}
 	}
 
 	return &RiskSummary{
