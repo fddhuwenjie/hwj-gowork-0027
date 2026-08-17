@@ -185,12 +185,11 @@ func (s *Service) CreateReview(taskID, reviewID string) (*model.ReviewBatch, err
 		Status:      model.ReviewStatusPending,
 		CreatedAt:   time.Now(),
 	}
-	if err := s.store.CreateReview(review); err != nil {
-		return nil, err
-	}
-
 	task.Status = model.TaskStatusUnderReview
 	if err := s.store.UpdateTask(task); err != nil {
+		return nil, err
+	}
+	if err := s.store.CreateReview(review); err != nil {
 		return nil, err
 	}
 	return review, nil
