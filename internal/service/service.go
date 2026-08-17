@@ -296,9 +296,7 @@ func (s *Service) GetSectionRiskSummary(sectionID string) (*RiskSummary, error) 
 	tasks, _ := s.store.ListTasksBySection(sectionID)
 	for _, t := range tasks {
 		if t.SubmittedAt != nil {
-			if latestTime == nil || t.SubmittedAt.After(*latestTime) {
-				latestTime = t.SubmittedAt
-			}
+			latestTime = t.SubmittedAt
 		}
 	}
 
