@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"track-geometry-service/internal/model"
 	"track-geometry-service/internal/store"
 )
 
@@ -258,6 +259,54 @@ func TestReviewConclusionMustMatchSubmittedReadings(t *testing.T) {
 	}
 	if _, err := svc.CompleteReview("R1", "passed"); err != nil {
 		t.Fatalf("正常读数应能通过复核: %v", err)
+	}
+}
+
+// TestCreateReviewConflictDoesNotConsumeTaskStatus 验证复核编号冲突时不应消耗任务状态。
+// 场景：两个任务均已提交，任务一占用复核编号 R1；任务二误用 R1 触发冲突，
+// 随即改用 R2 重试必须成功——失败的创建不应将任务二流转出 submitted。
+func TestCreateReviewConflictDoesNotConsumeTaskStatus(t *testing.T) {
+	svc, _ := setupService()
+
+	_, _ = svc.CreateSection("S1", "测试区段", 100.0, 120.0)
+
+	// 任务一：提交并占用复核编号 R1
+	_, _ = svc.CreateTask("T1", "S1")
+	_ = svc.AddReading("T1", 101.0, 1.0, 1.0)
+	if _, err := svc.SubmitTask("T1"); err != nil {
+		t.Fatalf("提交任务一失败: %v", err)
+	}
+	if _, err := svc.CreateReview("T1", "R1"); err != nil {
+		t.Fatalf("任务一创建复核 R1 失败: %v", err)
+	}
+
+	// 任务二：提交后误用已被占用的 R1，应返回冲突
+	_, _ = svc.CreateTask("T2", "S1")
+	_ = svc.AddReading("T2", 105.0, 1.0, 1.0)
+	if _, err := svc.SubmitTask("T2"); err != nil {
+		t.Fatalf("提交任务二失败: %v", err)
+	}
+	if _, err := svc.CreateReview("T2", "R1"); err == nil {
+		t.Fatal("误用已存在复核编号 R1 应返回冲突")
+	}
+
+	// 冲突后任务二状态必须仍为 submitted，未被失败的创建消耗
+	task2, _ := svc.store.GetTask("T2")
+	if task2.Status != model.TaskStatusSubmitted {
+		t.Fatalf("失败创建不应消耗任务状态，期望 submitted，实际 %s", task2.Status)
+	}
+
+	// 随即改用新编号 R2 重试，应能成功创建复核
+	review, err := svc.CreateReview("T2", "R2")
+	if err != nil {
+		t.Fatalf("改用新编号 R2 重试应成功，实际失败: %v", err)
+	}
+	if review.ID != "R2" || review.TaskID != "T2" {
+		t.Fatalf("复核对象字段不符: %+v", review)
+	}
+	task2After, _ := svc.store.GetTask("T2")
+	if task2After.Status != model.TaskStatusUnderReview {
+		t.Fatalf("成功创建后任务二应流转为 under_review，实际 %s", task2After.Status)
 	}
 }
 

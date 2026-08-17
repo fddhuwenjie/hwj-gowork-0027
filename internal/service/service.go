@@ -185,11 +185,13 @@ func (s *Service) CreateReview(taskID, reviewID string) (*model.ReviewBatch, err
 		Status:      model.ReviewStatusPending,
 		CreatedAt:   time.Now(),
 	}
-	task.Status = model.TaskStatusUnderReview
-	if err := s.store.UpdateTask(task); err != nil {
+	// 先创建复核记录：若复核编号冲突等失败，任务状态保持不变，便于更换编号重试。
+	if err := s.store.CreateReview(review); err != nil {
 		return nil, err
 	}
-	if err := s.store.CreateReview(review); err != nil {
+	// 复核创建成功后再将任务流转为 under_review。
+	task.Status = model.TaskStatusUnderReview
+	if err := s.store.UpdateTask(task); err != nil {
 		return nil, err
 	}
 	return review, nil
